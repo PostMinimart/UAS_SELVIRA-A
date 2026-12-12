@@ -1,0 +1,150 @@
+# 03. Analisis Pengujian
+
+## 3.1 Tujuan Analisis
+
+Analisis pengujian dilakukan untuk meninjau proses utama pada aplikasi POS Minimart, khususnya transaksi penjualan, transaksi pembelian, pengelolaan stok barang, dan pengelolaan data produk.
+
+Analisis ini bertujuan untuk mengetahui apakah alur program telah memiliki mekanisme yang mendukung ketepatan perhitungan transaksi dan konsistensi jumlah stok barang.
+
+Pemeriksaan dilakukan melalui peninjauan source code. Skenario pengujian yang telah disusun pada dokumen sebelumnya digunakan sebagai acuan untuk menentukan bagian aplikasi yang perlu diperiksa lebih lanjut.
+
+**Catatan:** Analisis pada dokumen ini merupakan pemeriksaan statis terhadap source code. Pengujian langsung melalui antarmuka aplikasi belum dilakukan, sehingga hasil perilaku aplikasi saat dijalankan belum dapat dinyatakan berhasil atau gagal.
+
+## 3.2 Analisis Modul Penjualan
+
+Modul penjualan merupakan bagian utama aplikasi POS Minimart. Prosesnya melibatkan pemilihan barang, pengaturan jumlah pembelian, perhitungan harga, penyimpanan transaksi, dan pengurangan stok.
+
+Berdasarkan pemeriksaan file `penjualan.php`, proses penyimpanan transaksi menggunakan database transaction melalui `beginTransaction()`, `commit()`, dan `rollBack()`.
+
+Penggunaan mekanisme tersebut merupakan hal positif karena proses penyimpanan transaksi dan detail penjualan dapat dikelola dalam satu rangkaian transaksi database.
+
+### Hasil Pemeriksaan Source Code
+
+| No. | Bagian yang Diperiksa | Hasil Pemeriksaan Kode | Analisis |
+|---|---|---|---|
+| 1 | Pembuatan transaksi | Program memanggil method `create()` pada objek penjualan. | Data utama transaksi disimpan melalui model Penjualan. |
+| 2 | Penyimpanan detail | Program melakukan INSERT ke tabel `detail_penjualan`. | Setiap barang yang dibeli dicatat sebagai detail transaksi. |
+| 3 | Pengurangan stok | Program memanggil `updateStok()` dengan jumlah negatif. | Stok barang dikurangi berdasarkan jumlah yang dibeli. |
+| 4 | Database transaction | Terdapat `beginTransaction()`, `commit()`, dan `rollBack()`. | Sudah terdapat mekanisme untuk membatalkan perubahan database ketika terjadi exception. |
+| 5 | Validasi jumlah barang | Pada bagian handler transaksi yang diperiksa, belum terlihat pemeriksaan ulang jumlah stok dari database sebelum stok dikurangi. | Perlu dipastikan bahwa jumlah pembelian tidak melebihi stok aktual. |
+| 6 | Validasi nilai transaksi | Nilai diskon, PPN, total harga, pembayaran, dan kembalian diterima dari data POST. | Nilai transaksi perlu dihitung atau diverifikasi kembali di sisi server. |
+
+### Analisis
+
+Salah satu hal positif pada modul penjualan adalah penggunaan database transaction. Dengan mekanisme ini, penyimpanan transaksi utama dan detail penjualan berada dalam satu proses yang dapat dibatalkan ketika terjadi exception.
+
+Namun, terdapat beberapa bagian yang perlu mendapat perhatian.
+
+Pertama, handler transaksi menerima data barang melalui `$_POST['items']` yang kemudian diubah menjadi array menggunakan `json_decode()`. Data jumlah, harga, diskon, dan subtotal dari setiap barang digunakan dalam proses penyimpanan.
+
+Pada bagian handler yang diperiksa, belum terlihat proses pengambilan ulang harga dan stok barang dari database untuk memverifikasi nilai yang dikirimkan oleh browser. Hal ini perlu diperiksa lebih lanjut karena data dari sisi browser dapat diubah sebelum dikirim ke server.
+
+Kedua, program mengurangi stok menggunakan method `updateStok()` dengan jumlah negatif. Mekanisme ini dapat digunakan untuk mengurangi stok, tetapi perlu disertai validasi agar jumlah stok tidak menjadi negatif.
+
+Ketiga, nilai total pembayaran dan kembalian diterima dari data POST. Oleh karena itu, perhitungan transaksi sebaiknya diverifikasi kembali di server agar nilai yang tersimpan sesuai dengan harga barang, jumlah pembelian, diskon, dan PPN yang berlaku.
+
+## 3.3 Analisis Modul Pembelian
+
+Modul pembelian digunakan untuk mencatat barang yang diperoleh dari vendor. Berdasarkan pemeriksaan file `pembelian.php`, proses pembelian dibagi menjadi dua tahap, yaitu pembuatan transaksi pembelian dan penyelesaian transaksi.
+
+Ketika transaksi dibuat, program menyimpan data pembelian dengan status `pending`. Stok barang belum ditambahkan pada tahap pembuatan transaksi.
+
+Penambahan stok dilakukan ketika proses penyelesaian pembelian dijalankan. Program mengambil detail pembelian, kemudian menambahkan jumlah barang ke stok melalui method `updateStok()`.
+
+### Hasil Pemeriksaan Source Code
+
+| No. | Bagian yang Diperiksa | Hasil Pemeriksaan Kode | Analisis |
+|---|---|---|---|
+| 1 | Pembuatan pembelian | Program membuat data pembelian dengan status `pending`. | Transaksi dapat dicatat sebelum barang dimasukkan ke stok. |
+| 2 | Penyimpanan detail pembelian | Program melakukan INSERT ke tabel `detail_pembelian`. | Barang yang dibeli disimpan sebagai detail transaksi. |
+| 3 | Penyelesaian pembelian | Program memanggil `updateStatus()` untuk mengubah status menjadi `completed`. | Terdapat proses perubahan status transaksi. |
+| 4 | Penambahan stok | Program menambahkan jumlah barang berdasarkan detail pembelian. | Stok bertambah ketika pembelian diselesaikan. |
+| 5 | Database transaction | Proses pembuatan dan penyelesaian pembelian menggunakan transaksi database. | Perubahan database dapat dibatalkan ketika terjadi exception. |
+| 6 | Pemeriksaan status sebelumnya | Pada handler `complete` yang diperiksa, belum terlihat pemeriksaan bahwa status transaksi sebelumnya masih `pending`. | Perlu dipastikan transaksi yang sudah selesai tidak diproses kembali. |
+
+### Analisis
+
+Pemisahan status `pending` dan `completed` merupakan pendekatan yang baik karena transaksi pembelian tidak langsung memengaruhi stok ketika baru dicatat.
+
+Akan tetapi, terdapat satu bagian yang perlu diperhatikan, yaitu proses penyelesaian pembelian.
+
+Pada handler `complete`, program langsung mengubah status pembelian menjadi `completed`, mengambil detail pembelian, dan menambahkan jumlah barang ke stok.
+
+Pada bagian tersebut belum terlihat pemeriksaan status transaksi sebelum penambahan stok dilakukan.
+
+Kondisi ini perlu diuji lebih lanjut. Apabila transaksi yang sudah berstatus `completed` dapat diproses kembali, terdapat risiko stok bertambah lebih dari satu kali untuk pembelian yang sama.
+
+Karena itu, proses penyelesaian pembelian sebaiknya memastikan bahwa transaksi hanya dapat diselesaikan satu kali.
+
+## 3.4 Analisis Model Barang dan Pengelolaan Stok
+
+Pemeriksaan berikutnya dilakukan pada file `models/Barang.php`, khususnya method `updateStok()`.
+
+Method tersebut menggunakan query:
+
+```sql
+UPDATE barang
+SET stok = stok + :jumlah
+WHERE id = :id
+```
+
+Dengan pendekatan tersebut, stok dapat bertambah maupun berkurang berdasarkan nilai jumlah yang diberikan.
+
+Contohnya:
+- Nilai positif digunakan untuk menambah stok.
+- Nilai negatif digunakan untuk mengurangi stok.
+
+### Hasil Pemeriksaan Source Code
+
+| No. | Bagian yang Diperiksa | Hasil Pemeriksaan Kode | Analisis |
+|---|---|---|---|
+| 1 | Fungsi perubahan stok | Menggunakan operasi `stok = stok + :jumlah`. | Satu method dapat digunakan untuk penambahan dan pengurangan stok. |
+| 2 | Pengurangan stok penjualan | Modul penjualan mengirimkan jumlah negatif. | Stok dikurangi berdasarkan kuantitas penjualan. |
+| 3 | Penambahan stok pembelian | Modul pembelian mengirimkan jumlah positif. | Stok bertambah berdasarkan kuantitas pembelian. |
+| 4 | Validasi stok minimum | Terdapat method `getStokMinimum()`. | Sistem memiliki fungsi untuk menghitung barang yang mencapai batas stok minimum. |
+| 5 | Pencegahan stok negatif | Pada implementasi `updateStok()` yang diperiksa, belum terlihat validasi agar hasil stok tidak kurang dari nol. | Validasi stok perlu dipastikan sebelum perubahan dilakukan. |
+
+### Analisis
+
+Method `updateStok()` memiliki struktur sederhana dan dapat digunakan untuk berbagai kebutuhan perubahan stok.
+
+Namun, method tersebut belum memperlihatkan validasi terhadap jumlah stok akhir. Artinya, aturan seperti larangan stok menjadi negatif perlu dipastikan melalui validasi tambahan pada proses yang memanggil method tersebut atau langsung pada lapisan database.
+
+Selain itu, penggunaan satu method untuk penambahan dan pengurangan stok membuat validasi jumlah menjadi penting. Sistem perlu memastikan bahwa setiap perubahan stok memiliki alasan dan jumlah yang sesuai dengan transaksi terkait.
+
+## 3.5 Ringkasan Analisis Berdasarkan Skenario Pengujian
+
+Berdasarkan 33 skenario pengujian pada dokumen `02_Metodologi_Pengujian.md`, berikut pengelompokan aspek yang perlu diperiksa.
+
+| Modul | Kode Skenario | Fokus Analisis |
+|---|---|---|
+| Penjualan | TP-001 sampai TP-012 | Pencarian barang, keranjang, kuantitas, diskon, pembayaran, dan penyimpanan transaksi. |
+| Pembelian | TP-013 sampai TP-020 | Pembuatan pembelian, detail barang, status transaksi, dan penambahan stok. |
+| Persediaan | TP-021 sampai TP-028 | Perubahan stok, stok minimum, pencegahan stok negatif, serta konsistensi stok setelah transaksi. |
+| Data Barang | TP-029 sampai TP-033 | Penambahan barang, perubahan harga, validasi harga, stok minimum, dan penghapusan barang. |
+
+Skenario tersebut merupakan rancangan pemeriksaan. Belum ada hasil aktual yang dapat digunakan untuk menyatakan setiap skenario berhasil atau gagal.
+
+## 3.6 Temuan Awal Code Review
+
+Dari pemeriksaan source code pada modul penjualan, pembelian, dan barang, ditemukan beberapa bagian yang perlu menjadi perhatian.
+
+| Kode | Temuan | File Terkait | Tingkat Perhatian |
+|---|---|---|---|
+| CR-01 | Data harga, jumlah, subtotal, dan nilai pembayaran dari request perlu diverifikasi kembali di server. | `penjualan.php` | Tinggi |
+| CR-02 | Belum terlihat validasi stok aktual sebelum pengurangan stok pada handler penjualan. | `penjualan.php` | Tinggi |
+| CR-03 | Proses penyelesaian pembelian belum memperlihatkan pemeriksaan status sebelumnya. | `pembelian.php` | Tinggi |
+| CR-04 | Method perubahan stok belum memperlihatkan validasi agar stok akhir tidak negatif. | `models/Barang.php` | Tinggi |
+| CR-05 | Nilai transaksi perlu dihitung atau diverifikasi kembali sebelum disimpan. | `penjualan.php` | Tinggi |
+
+**Keterangan:** Tingkat perhatian di atas merupakan prioritas pemeriksaan berdasarkan potensi dampak terhadap transaksi dan persediaan. Temuan tersebut belum dinyatakan sebagai bug yang telah terbukti melalui pengujian langsung.
+
+## 3.7 Kesimpulan Analisis Pengujian
+
+Berdasarkan pemeriksaan source code, aplikasi POS Minimart telah memiliki beberapa mekanisme yang mendukung proses transaksi, seperti penggunaan prepared statement pada model, pencatatan detail transaksi, serta penggunaan database transaction untuk proses penjualan dan pembelian.
+
+Meskipun demikian, masih terdapat beberapa bagian yang perlu diperiksa lebih lanjut, terutama validasi data transaksi dari sisi server, pemeriksaan stok sebelum penjualan, pencegahan penyelesaian pembelian berulang, dan validasi jumlah stok akhir.
+
+Hal tersebut penting karena kesalahan pada proses transaksi dapat memengaruhi ketepatan laporan penjualan maupun jumlah persediaan barang.
+
+Dengan demikian, analisis ini menjadi dasar untuk menyusun rekomendasi perbaikan pada dokumen berikutnya. Pengujian langsung tetap diperlukan untuk memastikan apakah potensi risiko yang ditemukan benar-benar muncul ketika aplikasi dijalankan.
